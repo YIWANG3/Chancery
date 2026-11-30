@@ -10,7 +10,7 @@ import { useChanged } from "../hooks";
 import { useT } from "../i18n";
 import { NewSession } from "../NewSession";
 import { Welcome } from "../Welcome";
-import { APP_LABEL, BUCKET, Found, ProjectTag, SessionItem, State, ago, bucketKey, foundIn, useReply, windowOptions, type Bucket, type FoundProps, type ProjectTagProps, type WindowDays } from "../sessionBits";
+import { APP_LABEL, BUCKET, Found, ProjectTag, SessionItem, State, ago, bucketKey, foundIn, useGit, useReply, windowOptions, type Bucket, type FoundProps, type ProjectTagProps, type WindowDays } from "../sessionBits";
 import { Button, Empty, PAGE_ACTIONS, Segmented, Select } from "../ui";
 
 const BUCKETS = ["needs", "look", "running", "ended"] as const;
@@ -330,6 +330,7 @@ function SessionCard({ s, now, project, found }: { s: SessionRow; now: number; p
   const t = useT();
   const heldUp = BUCKET[s.state] === "needs";
   const reply = useReply(s, now);
+  const git = useGit(s.git);
   return (
     <div role="listitem" className="shrink-0 rounded-md bg-panel2 p-3 flex flex-col gap-2 text-[14px]">
       <div className="flex items-center gap-2 text-[13px]">
@@ -347,6 +348,13 @@ function SessionCard({ s, now, project, found }: { s: SessionRow; now: number; p
         </span>
       )}
       {found && <Found {...found} className="line-clamp-3" />}
+      {/* Pulled left by the tags' own padding, so the branch icon lines up with the text above it. */}
+      {git.tags && (
+        <div className="flex flex-col gap-1">
+          <div className="-ml-1.5 flex">{git.tags}</div>
+          {git.rest}
+        </div>
+      )}
       <div className="flex items-center gap-1">
         <ProjectTag {...project} />
         <span className="ml-auto flex items-center gap-1">{reply.buttons}</span>

@@ -1,11 +1,12 @@
 // The pieces a session is drawn with wherever it appears: on the session page's rows and cards and in the
 // floating window. State tables, the state label, the reply box and the reply/jump buttons.
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Reply } from "lucide-react";
+import { ArrowUpRight, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Reply } from "lucide-react";
 import type { SessionApp, SessionRow, SessionState } from "@core/overview";
 import { SESSION_BUCKET, type SessionBucket } from "@core/sessionBuckets";
 import type { MsgKey } from "@core/i18n";
 import { SESSION_APPS, SESSION_APP_INFO, isDrivable } from "@core/sessionApps";
+import type { PrState, SessionGit, SessionPr } from "@core/sessionGit";
 import type { SearchHit, SearchMatch } from "@core/sessionIndex";
 import { api } from "./api";
 import { cn } from "./cn";
@@ -220,16 +221,88 @@ export function ProjectTag({ name, active, onClick }: ProjectTagProps) {
   );
 }
 
+const PR_ICON: Record<PrState, typeof GitPullRequest> = { open: GitPullRequest, merged: GitMerge, closed: GitPullRequestClosed, "": GitPullRequest };
+/** How many pull requests sit on a session's own line; the rest are one click away. */
+const PRS_SHOWN = 2;
+const GIT_TAG = "no-drag inline-flex items-center gap-1 h-[22px] px-1.5 rounded text-[12px] whitespace-nowrap hover:bg-hover hover:text-text";
+
+/** One pull request: its number, with an icon for its state. Clicking opens it in the browser. Only an open one
+ *  stands out; a merged or closed one is history. */
+function PrTag({ pr }: { pr: SessionPr }) {
+  const t = useT();
+  const Icon = PR_ICON[pr.state];
+  const what = [`${pr.repo} #${pr.number}`.trim(), pr.branch, pr.state && t(`git.prState.${pr.state}`)].filter(Boolean).join(" · ");
+  return (
+    <button type="button" title={t("git.prOpen", { what })} aria-label={t("git.prOpen", { what })} onClick={() => void api.shell.open(pr.url)} className={cn(GIT_TAG, "tabular-nums", pr.state === "open" ? "text-success" : "text-muted")}>
+      <Icon size={12} className="shrink-0" />#{pr.number}
+    </button>
+  );
+}
+
+/**
+ * The branch a session worked on and its pull requests, as small tags. `tags` is what fits on the session's own
+ * line: the branch (click to copy its name) and the first pull requests; with more than that, a count that opens
+ * `rest`, every remaining one, to be put on a line of its own.
+ */
+export function useGit(git: SessionGit | undefined) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  if (!git) return { tags: null, rest: null };
+  const more = git.prs.length - PRS_SHOWN;
+  return {
+    tags: (
+      <span className="shrink-0 max-w-full flex items-center gap-0.5 text-muted">
+        {git.branch && (
+          <button
+            type="button"
+            title={t("git.branch", { branch: git.branch })}
+            aria-label={t("git.branch", { branch: git.branch })}
+            onClick={() => void navigator.clipboard.writeText(git.branch).then(() => setCopied(true), () => {})}
+            className={cn(GIT_TAG, "min-w-0 max-w-[200px]")}
+          >
+            <GitBranch size={12} className="shrink-0" />
+            <span className="truncate">{copied ? t("git.branchCopied") : git.branch}</span>
+          </button>
+        )}
+        {git.prs.slice(0, PRS_SHOWN).map((pr) => (
+          <PrTag key={pr.url} pr={pr} />
+        ))}
+        {more > 0 && (
+          <button type="button" aria-expanded={all} title={all ? t("git.fewerPrs") : t("git.morePrs", { n: more })} aria-label={all ? t("git.fewerPrs") : t("git.morePrs", { n: more })} onClick={() => setAll((v) => !v)} className={cn(GIT_TAG, "tabular-nums", all && "bg-hover text-text")}>
+            +{more}
+          </button>
+        )}
+      </span>
+    ),
+    rest:
+      all && more > 0 ? (
+        // Pulled left by a tag's own padding, so the first icon lines up with the text above it.
+        <span className="-ml-1.5 flex flex-wrap items-center gap-0.5">
+          {git.prs.slice(PRS_SHOWN).map((pr) => (
+            <PrTag key={pr.url} pr={pr} />
+          ))}
+        </span>
+      ) : null,
+  };
+}
+
 export interface FoundProps {
   match: SearchMatch;
   /** The words that were searched for, to mark in the snippet. */
   words: string[];
 }
 
-/** What to show of a search hit under its session: the first match inside the conversation. A match in the title
- *  or the status line is already on screen, so there is nothing to add for it. */
+/** What to show of a search hit under its session: the first match inside the conversation, or the pull request
+ *  that matched (it may be one of those folded away). A match in the title, the status line or the branch is
+ *  already on screen, so there is nothing to add for it. */
 export function foundIn(hit: SearchHit | undefined, query: string): FoundProps | undefined {
-  const match = hit?.matches.find((m) => m.where === "prompt" || m.where === "reply" || m.where === "file");
+  const match = hit?.matches.find((m) => m.where === "pr" || m.where === "prompt" || m.where === "reply" || m.where === "file");
   return match ? { match, words: query.toLowerCase().split(/\s+/).filter(Boolean) } : undefined;
 }
 
@@ -241,18 +314,20 @@ export function Found({ match, words, className }: FoundProps & { className?: st
   const parts = words.length ? match.snippet.split(new RegExp(`(${words.map(escapeRe).join("|")})`, "gi")) : [match.snippet];
   return (
     <span className={cn("text-[13px] leading-[22px] text-muted", className)} title={match.turn ? t("search.turn", { n: match.turn }) : undefined}>
-      <span className="mr-2 text-text/70">{t(`search.where.${match.where as "prompt" | "reply" | "file"}`)}</span>
+      <span className="mr-2 text-text/70">{t(`search.where.${match.where as "pr" | "prompt" | "reply" | "file"}`)}</span>
       {parts.map((part, i) => (i % 2 ? <mark key={i} className="bg-transparent text-text font-medium">{part}</mark> : part))}
     </span>
   );
 }
 
-/** One session as a row. The title gets whatever width is left; the second line carries its project tag (when the
- *  list mixes projects) and what the session says about itself, at full strength when it is held up. */
+/** One session as a row. The title gets whatever width is left, with its branch and pull requests at the end of
+ *  the same line; the second line carries its project tag (when the list mixes projects) and what the session
+ *  says about itself, at full strength when it is held up. */
 export function SessionItem({ s, now, project, found }: { s: SessionRow; now: number; project?: ProjectTagProps; found?: FoundProps }) {
   const t = useT();
   const heldUp = BUCKET[s.state] === "needs";
   const reply = useReply(s, now);
+  const git = useGit(s.git);
   const second = project || s.detail;
   return (
     <div role="listitem" className="hover:bg-panel2 rounded-md px-3 py-2 flex flex-col gap-2 text-[14px]">
@@ -261,9 +336,14 @@ export function SessionItem({ s, now, project, found }: { s: SessionRow; now: nu
           <State state={s.state} basis={s.basis} />
         </span>
         <span className="flex-1 min-w-0 flex flex-col gap-1">
-          <span className="truncate leading-6" title={s.title}>
-            {s.title || t("common.untitled")}
+          {/* In a narrow window the tags drop under the title instead of squeezing it. */}
+          <span className="flex flex-wrap lg:flex-nowrap items-center gap-x-3">
+            <span className="w-full lg:w-auto lg:flex-1 min-w-0 truncate leading-6" title={s.title}>
+              {s.title || t("common.untitled")}
+            </span>
+            {git.tags}
           </span>
+          {git.rest}
           {second && (
             <span className="flex flex-wrap lg:flex-nowrap items-start gap-x-2 gap-y-1 text-[13px] leading-[22px] text-muted">
               {project && (

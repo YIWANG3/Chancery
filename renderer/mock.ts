@@ -1,5 +1,6 @@
 import type { Project, Ticket } from "@core/types";
 import { resolveLang, type LangPref } from "@core/i18n";
+import type { SessionGit } from "@core/sessionGit";
 
 /**
  * Dev-only stand-in for the preload bridge so the renderer can be opened in a plain browser
@@ -54,22 +55,28 @@ export function installMock(): void {
       turn: state === "running" ? "" : "fixture",
       open: app === "claude" ? { kind: "desktop", desktopSessionId: id } : app === "codex" ? { kind: "codex-app", threadId: id } : { kind: "folder", app, dir: projectKey },
       parent: null as string | null,
+      git: undefined as SessionGit | undefined,
     });
+    const pr = (number: number, branch: string, state: "open" | "merged" | "closed") => ({ number, url: `https://github.com/me/AfterFrame/pull/${number}`, repo: "me/AfterFrame", branch, state });
     const sessions = [
-      s("claude", "local_1", af, "needs-you", "导入时 HEIC 缩略图偶尔是黑的", 12, "要退回到 ImageIO 解码，还是只对 10-bit 走慢路径？", "postTurnSummary.blocked"),
+      { ...s("claude", "local_1", af, "needs-you", "导入时 HEIC 缩略图偶尔是黑的", 12, "要退回到 ImageIO 解码，还是只对 10-bit 走慢路径？", "postTurnSummary.blocked"), git: { branch: "fix/heic-black-thumbnails", prs: [] } },
       s("codex", "t1", af, "error", "给合集页生成封面图", 35, "You've hit your usage limit. Try again at 6:30 PM.", "thread_turns.failed"),
       s("claude", "local_2", ch, "needs-you", "会话总览的状态判定", 50, "Codex 的「等我」读不出来：接受只做到完成未读，还是用辅助功能读侧栏？", "postTurnSummary.blocked"),
-      s("claude", "local_3", af, "review", "Format 筛选加上视频家族", 80, "PR #201 已开，CI 两项检查运行中", "postTurnSummary.review_ready"),
+      { ...s("claude", "local_3", af, "review", "Format 筛选加上视频家族", 80, "PR #201 已开，CI 两项检查运行中", "postTurnSummary.review_ready"), git: { branch: "feat/format-video-family", prs: [pr(201, "feat/format-video-family", "open")] } },
       s("codex", "t2", af, "unread", "调研 HEIC 解码的几种路径", 95, "", "thread_turns.completed + unread"),
       s("codex", "t3", notes, "unread", "AI 在 CNC 加工中心的应用", 300, "", "thread_turns.completed + unread"),
       s("claude", "local_4", af, "running", "灯箱里的星级和 Lightroom 不同步", 1, "", "claude agents: busy"),
-      s("codex", "t4", ch, "running", "对照 LobeHub 的任务模型", 3, "", "thread_turns.inProgress"),
+      { ...s("codex", "t4", ch, "running", "对照 LobeHub 的任务模型", 3, "", "thread_turns.inProgress"), git: { branch: "codex/task-model-notes", prs: [] } },
       s("cursor", "c1", af, "needs-you", "给落地页加暗色模式", 6, "等你批一个权限", "composer: hasBlockingPendingActions"),
       s("cursor", "c2", ch, "done", "整理 gitignore", 240, "", "composer.status: completed"),
-      s("claude", "local_7", af, "delegated", "拉最新代码和发版准备", 15, "等 2 个子会话：多级文件夹、tag 重梳", "postTurnSummary.blocked + sub-sessions at work"),
+      // One long-lived session in the main checkout: several branches over time, most of them merged.
+      {
+        ...s("claude", "local_7", af, "delegated", "拉最新代码和发版准备", 15, "等 2 个子会话：多级文件夹、tag 重梳", "postTurnSummary.blocked + sub-sessions at work"),
+        git: { branch: "chore/release-0.5.29", prs: [pr(207, "chore/release-0.5.29", "open"), pr(205, "docs/release-download-links", "merged"), pr(204, "test/packaged-e2e-specs", "merged"), pr(203, "feat/sidebar-reorder", "merged"), pr(198, "fix/sidebar-collapsed-section-gap", "closed")] },
+      },
       { ...s("claude", "local_8", af, "running", "多级文件夹", 2, "", "claude agents: busy"), parent: "claude:local_7" },
       s("codex", "t5", af, "interrupted", "批量重命名导出预设", 600, "", "thread_turns.interrupted"),
-      s("claude", "local_5", ch, "done", "退出卡住的问题", 130, "退出卡死已修，SIGTERM 1 秒干净退出，测试全过", "postTurnSummary.completed"),
+      { ...s("claude", "local_5", ch, "done", "退出卡住的问题", 130, "退出卡死已修，SIGTERM 1 秒干净退出，测试全过", "postTurnSummary.completed"), git: { branch: "fix/quit-hang", prs: [{ ...pr(12, "fix/quit-hang", "merged"), url: "https://github.com/me/chancery-claude/pull/12", repo: "me/chancery-claude" }] } },
       s("claude", "local_6", notes, "done", "PDF 旅游合集准备", 900, "小红书链接已加入 PDF 介绍页并重新生成，19 页", "postTurnSummary.completed"),
       s("codex", "t6", af, "done", "只回复 ok", 2600, "", "thread_turns.completed"),
       // Enough finished ones under one project for its list to page.
@@ -98,7 +105,13 @@ export function installMock(): void {
       };
       return overview().sessions.flatMap((x) => {
         const inside = said[x.id];
-        const places = [{ where: "title", turn: null, text: x.title }, { where: "detail", turn: null, text: x.detail }, ...(inside ? [inside] : [])];
+        const places = [
+          { where: "title", turn: null, text: x.title },
+          ...(x.git?.branch ? [{ where: "branch", turn: null, text: x.git.branch }] : []),
+          ...(x.git?.prs ?? []).map((p) => ({ where: "pr", turn: null, text: `#${p.number} ${p.branch} ${p.state}` })),
+          { where: "detail", turn: null, text: x.detail },
+          ...(inside ? [inside] : []),
+        ];
         const matches = words.map((w) => places.find((p) => p.text.toLowerCase().includes(w)));
         return matches.length && matches.every(Boolean) ? [{ key: `${x.app}:${x.id}`, score: 1, matches: matches.map((m) => ({ where: m!.where, turn: m!.turn, snippet: m!.text })) }] : [];
       });

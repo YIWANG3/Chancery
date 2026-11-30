@@ -45,6 +45,16 @@ describe("buildOverview", () => {
     ]);
   });
 
+  it("carries the branch and the pull requests the desktop app tied to a session", async () => {
+    writeSession("shipped", { lastActivityAt: now - 2 * 60_000, branch: "claude/kind-name-1e13f9", workedBranches: ["fix/text-save-font"], prs: [{ prNumber: 386, repo: "acme/app", url: "https://github.com/acme/app/pull/386", branch: "fix/text-save-font", state: "MERGED", own: true }] });
+    writeSession("asked", { lastActivityAt: now - 3 * 60_000, workedBranches: null, writtenBranches: [], prs: [] });
+    const overview = await buildOverview({ home, claudeBin: fakeClaude([]), days: 1, now });
+    const git = new Map(overview.sessions.map((s) => [s.title, s.git]));
+    expect(git.get("shipped")).toEqual({ branch: "fix/text-save-font", prs: [{ number: 386, url: "https://github.com/acme/app/pull/386", repo: "acme/app", branch: "fix/text-save-font", state: "merged" }] });
+    expect(git.has("asked")).toBe(true);
+    expect(git.get("asked")).toBeUndefined();
+  });
+
   it("shows a session as waiting on the sub-sessions it started while one is still at work, then as itself", async () => {
     writeSession("parent", { lastActivityAt: now - 60_000, lastAssistantUuid: "p1", postTurnSummaryFor: "p1", postTurnSummary: { status_category: "blocked", needs_action: "确认子会话的计划" } });
     writeSession("child", { lastActivityAt: now - 30_000, spawnedFrom: { sessionId: "local_parent", sideSession: true, sharedFolder: true } });

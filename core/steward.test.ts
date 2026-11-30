@@ -16,12 +16,15 @@ const at = Date.parse("2026-11-09T22:30:00");
 const row = (app: SessionApp, id: string, projectKey: string, state: SessionState, title: string, detail = ""): SessionRow => ({ app, id, title, at, detail, cwd: projectKey, projectKey, open: null, parent: null, state, basis: "test", turn: "" });
 const sessions = [
   row("claude", "local_heic", AF, "needs-you", "HEIC 缩略图偶尔是黑的", "要退回到 ImageIO 解码，还是只对 10-bit 走慢路径？"),
-  row("codex", "th-cover", AF, "running", "给合集页生成封面图"),
-  row("claude", "local_glass", CH, "done", "液态玻璃样式透明度", "薄纱加深已提交"),
+  { ...row("codex", "th-cover", AF, "running", "给合集页生成封面图"), git: { branch: "codex/cover-art", prs: [] } },
+  {
+    ...row("claude", "local_glass", CH, "done", "液态玻璃样式透明度", "薄纱加深已提交"),
+    git: { branch: "feat/glass-veil", prs: [7, 6, 5, 4, 3, 2].map((number) => ({ number, url: `https://github.com/acme/chancery/pull/${number}`, repo: "acme/chancery", branch: number === 7 ? "feat/glass-veil" : "", state: number === 7 ? ("open" as const) : ("merged" as const) })) },
+  },
 ];
 const digests: Record<string, SessionDigest> = {
   "claude:local_heic": { turns: Array.from({ length: 8 }, (_, i) => ({ at: at + i, prompt: `第 ${i + 1} 问`, reply: i === 7 ? "sips 对 10-bit HEIC 返回空缓冲，两条路你选。" : `第 ${i + 1} 答` })), files: ["/work/AfterFrame/src/thumbs.ts"], prs: ["https://github.com/acme/afterframe/pull/201"] },
-  "claude:local_glass": { turns: [{ at, prompt: "浮窗的玻璃太透了", reply: "深色 50% 黑、浅色 60% 白。" }], files: [], prs: [] },
+  "claude:local_glass": { turns: [{ at, prompt: "浮窗的玻璃太透了", reply: "深色 50% 黑、浅色 60% 白。" }], files: [], prs: ["https://github.com/acme/chancery/pull/7", "https://github.com/other/lib/pull/88"] },
 };
 
 const SOURCES = { ...Object.fromEntries(SESSION_APPS.map((a) => [a, false])), claude: true, codex: true } as Overview["sources"];
@@ -107,7 +110,9 @@ describe("the steward's tools", () => {
     expect(read.turns.map((t) => t.turn)).toEqual([4, 5, 6, 7, 8]);
     expect(read.turns[4]).toMatchObject({ user: "第 8 问", reply: "sips 对 10-bit HEIC 返回空缓冲，两条路你选。" });
     expect(read.files_changed).toEqual(["/work/AfterFrame/src/thumbs.ts"]);
-    expect(read.pull_requests).toEqual(["https://github.com/acme/afterframe/pull/201"]);
+    // A link that only came up in the conversation is not the session's own pull request.
+    expect(read.pull_requests).toBeUndefined();
+    expect(read.mentioned_pull_requests).toEqual(["https://github.com/acme/afterframe/pull/201"]);
 
     const early = await json("read_session", { id: "claude:local_heic", from_turn: 1, turns: 2 });
     expect(early.turns.map((t) => t.user)).toEqual(["第 1 问", "第 2 问"]);
@@ -116,6 +121,27 @@ describe("the steward's tools", () => {
     expect(bare).toMatchObject({ total_turns: 0, turns: [] });
     expect(bare.note).toContain("读不到");
     expect(await call("read_session", { id: "claude:local_nope" })).toContain("没有 id 是 claude:local_nope 的会话");
+  });
+
+  it("says which branch a session is on and which pull requests are its own, and finds the session behind either", async () => {
+    const { json } = await connect();
+    const listed = (await json("list_sessions", {})).sessions;
+    expect(listed.find((s) => s.id === "codex:th-cover")).toMatchObject({ branch: "codex/cover-art" });
+    expect(listed.find((s) => s.id === "claude:local_heic")).not.toHaveProperty("branch");
+    // A list shows the first few of a session's pull requests and says how many it left out.
+    const glass = listed.find((s) => s.id === "claude:local_glass") as { pull_requests: Item[]; more_pull_requests: number };
+    expect(glass.pull_requests.map((p) => p.number)).toEqual([7, 6, 5, 4, 3]);
+    expect(glass.pull_requests[0]).toEqual({ number: 7, url: "https://github.com/acme/chancery/pull/7", branch: "feat/glass-veil", state: "open" });
+    expect(glass.more_pull_requests).toBe(1);
+
+    const read = (await json("read_session", { id: "claude:local_glass" })) as Answer & { pull_requests: Item[]; mentioned_pull_requests: string[] };
+    expect(read.branch).toBe("feat/glass-veil");
+    expect(read.pull_requests.map((p) => p.number)).toEqual([7, 6, 5, 4, 3, 2]);
+    expect(read).not.toHaveProperty("more_pull_requests");
+    expect(read.mentioned_pull_requests).toEqual(["https://github.com/other/lib/pull/88"]);
+
+    expect((await json("search_sessions", { query: "#4" })).hits.map((h) => h.id)).toEqual(["claude:local_glass"]);
+    expect((await json("search_sessions", { query: "cover-art" })).hits[0]).toMatchObject({ id: "codex:th-cover", matches: [{ where: "branch", snippet: "codex/cover-art" }] });
   });
 
   it("sends a reply only after the person agreed, through the session's own app", async () => {

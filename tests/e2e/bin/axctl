@@ -73,7 +73,7 @@ case "$command" in
     now=$(($(date +%s) * 1000))
     title="$(printf '%s' "$prompt" | sed "s/'/''/g")"
     sqlite3 "$home/.codex/state_5.sqlite" \
-      "INSERT INTO threads VALUES ('$id', '$title', NULL, '$cwd', 'vscode', 0, $now, $now, $((now / 1000))); INSERT INTO thread_read_receipts VALUES ('$id', NULL);"
+      "INSERT INTO threads VALUES ('$id', '$title', NULL, '$cwd', 'vscode', 0, $now, $now, $((now / 1000)), NULL); INSERT INTO thread_read_receipts VALUES ('$id', NULL);"
     sqlite3 "$home/.codex/thread_history_1.sqlite" \
       "INSERT INTO thread_turns VALUES ('$id', 1, 'inProgress', NULL); INSERT INTO thread_items VALUES ('$id', $now);"
     echo "{\"ok\":true,\"project\":\"$project\"}"

@@ -7,6 +7,7 @@
 //     the tail says how the last turn went: a `system` line of subtype turn_duration / away_summary is written
 //     when a turn has ended; an `assistant` line carries `message.stop_reason`, or `isApiErrorMessage`
 //     `custom-title` / `agent-name` lines name the session, when it has been named
+//     `gitBranch` on every conversation line and `pr-link` lines say which branch and pull requests (sessionGit.ts)
 //   `claude agents --json`   the live processes: busy / waiting (and on what) / idle, by session id
 //
 // Only terminal sessions are taken: the desktop app's are already listed, with more to go on, and a program's are
@@ -17,6 +18,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeFacts, type PreparedRow, type ReadContext, type SessionFacts, type SessionSource } from "../overview.js";
 import type { ClaudeAgent } from "../claude/sessions.js";
+import { transcriptGit, type SessionGit } from "../sessionGit.js";
 import { firstLine, jsonLines as linesOf, readSlice } from "../util/transcript.js";
 
 export const claudeProjectsRoot = (home: string): string => join(home, ".claude", "projects");
@@ -64,6 +66,8 @@ export interface TranscriptTail {
   /** The line the outcome was read from; empty when nothing has settled. */
   turn: string;
   title: string;
+  /** The branch on the last lines and the pull requests linked within the tail. */
+  git?: SessionGit;
 }
 
 const TURN_ENDED = new Set(["turn_duration", "away_summary", "stop_hook_summary"]);
@@ -77,21 +81,23 @@ export function tailOf(text: string): TranscriptTail {
   }
   const spoken = lines.filter((l) => (l.type === "user" || l.type === "assistant" || l.type === "system") && l.isSidechain !== true);
   const last = spoken[spoken.length - 1];
-  const unknown: TranscriptTail = { outcome: "unknown", outcomeDetail: "", basis: "transcript: no end of turn", turn: "", title };
+  const git = transcriptGit(text);
+  const unknown: TranscriptTail = { outcome: "unknown", outcomeDetail: "", basis: "transcript: no end of turn", turn: "", title, ...(git ? { git } : {}) };
   if (!last) return unknown;
   const turn = str(last.uuid);
-  if (last.type === "system" && TURN_ENDED.has(str(last.subtype))) return { outcome: "completed", outcomeDetail: "", basis: `transcript: ${str(last.subtype)}`, turn, title };
+  const settled = { turn, title, ...(git ? { git } : {}) };
+  if (last.type === "system" && TURN_ENDED.has(str(last.subtype))) return { outcome: "completed", outcomeDetail: "", basis: `transcript: ${str(last.subtype)}`, ...settled };
   if (last.type === "assistant") {
     const message = isRecord(last.message) ? last.message : {};
     if (last.isApiErrorMessage === true) {
       const content = Array.isArray(message.content) ? message.content : [];
       const said = content.map((p) => (isRecord(p) ? str(p.text) : "")).join("");
-      return { outcome: "failed", outcomeDetail: firstLine(said), basis: "transcript: api error", turn, title };
+      return { outcome: "failed", outcomeDetail: firstLine(said), basis: "transcript: api error", ...settled };
     }
-    if (message.stop_reason === "end_turn") return { outcome: "completed", outcomeDetail: "", basis: "transcript: end_turn", turn, title };
+    if (message.stop_reason === "end_turn") return { outcome: "completed", outcomeDetail: "", basis: "transcript: end_turn", ...settled };
     return unknown;
   }
-  if (last.type === "user" && isRecord(last.message) && JSON.stringify(last.message.content ?? "").includes("[Request interrupted by user")) return { outcome: "interrupted", outcomeDetail: "", basis: "transcript: interrupted by user", turn, title };
+  if (last.type === "user" && isRecord(last.message) && JSON.stringify(last.message.content ?? "").includes("[Request interrupted by user")) return { outcome: "interrupted", outcomeDetail: "", basis: "transcript: interrupted by user", ...settled };
   return unknown;
 }
 
@@ -119,6 +125,7 @@ export function claudeCliRow(s: CliSession, agent: ClaudeAgent | undefined, ctx:
     // taken up again with the CLI's own resume.
     open: !agent && s.head.cwd ? { kind: "terminal", bin: "claude", sessionId: s.id, cwd: s.head.cwd } : null,
     parent: null,
+    ...(s.tail.git ? { git: s.tail.git } : {}),
     facts,
   };
 }

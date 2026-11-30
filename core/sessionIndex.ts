@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { listDesktopSessions, type DesktopSession } from "./claude/desktopIndex.js";
 import type { SessionRow } from "./overview.js";
+import { prLine } from "./sessionGit.js";
 import { codexStamps, emptyDigest, findClaudeTranscript, readClaudeDigest, readCodexDigest, type SessionDigest } from "./sessionDigest.js";
 
 export const sessionKey = (s: Pick<SessionRow, "app" | "id">): string => `${s.app}:${s.id}`;
@@ -35,11 +36,11 @@ const KEEP_MS = 60 * 86_400_000;
 /** A Claude session active this much later than its transcript was written is probably writing to another file. */
 const MOVED_MS = 120_000;
 
-export type MatchWhere = "title" | "detail" | "prompt" | "reply" | "file";
+export type MatchWhere = "title" | "detail" | "branch" | "pr" | "prompt" | "reply" | "file";
 
 export interface SearchMatch {
   where: MatchWhere;
-  /** Which turn the text is in, counted from 1; null for the title, the status line and file names. */
+  /** Which turn the text is in, counted from 1; null for the title, the status line, branch, pull requests and file names. */
   turn: number | null;
   /** The text around the match, on one line. */
   snippet: string;
@@ -54,7 +55,9 @@ export interface SearchHit {
   matches: SearchMatch[];
 }
 
-const WEIGHT: Record<MatchWhere, number> = { title: 8, detail: 4, prompt: 3, file: 2, reply: 1 };
+const WEIGHT: Record<MatchWhere, number> = { title: 8, branch: 6, pr: 6, detail: 4, prompt: 3, file: 2, reply: 1 };
+/** Places whose text is short and shown whole: a snippet cut out of a branch name or a path would only hide it. */
+const WHOLE: ReadonlySet<MatchWhere> = new Set<MatchWhere>(["branch", "pr", "file"]);
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** The stretch of a text a snippet shows around a match at `at`. */
@@ -66,10 +69,12 @@ function snippetAround(text: string, at: number, length: number): string {
 }
 
 /**
- * Sessions whose title, status line, messages, replies or file names contain every word of the query, best first.
- * Words are separated by spaces and matched as they are, without regard to case, so a Chinese phrase is one word.
- * A word found in the title counts for more than one found in what the person wrote, and that for more than one
- * in a reply; among equals the more recent session comes first.
+ * Sessions whose title, branch, pull requests, status line, messages, replies or file names contain every word of
+ * the query, best first. Words are separated by spaces and matched as they are, without regard to case, so a
+ * Chinese phrase is one word. A pull request is matched as `#12 branch state` and as its address, so `#12`, a
+ * branch name or a pasted link all find the session behind it. A word found in the title counts for more than one
+ * found in what the person wrote, and that for more than one in a reply; among equals the more recent session
+ * comes first.
  */
 export function searchSessions(query: string, rows: SessionRow[], digestOf: (key: string) => SessionDigest | null, limit = 50): SearchHit[] {
   const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
@@ -82,6 +87,8 @@ export function searchSessions(query: string, rows: SessionRow[], digestOf: (key
     const turns = d ? d.turns.map((t, i) => ({ ...t, n: i + 1 })).reverse() : [];
     const places: Array<{ where: MatchWhere; turn: number | null; text: string }> = [
       { where: "title", turn: null, text: row.title },
+      ...(row.git?.branch ? [{ where: "branch" as const, turn: null, text: row.git.branch }] : []),
+      ...(row.git?.prs ?? []).map((p) => ({ where: "pr" as const, turn: null, text: `${prLine(p)} ${p.url}` })),
       { where: "detail", turn: null, text: row.detail },
       ...turns.map((t) => ({ where: "prompt" as const, turn: t.n, text: t.prompt })),
       ...(d?.files ?? []).map((f) => ({ where: "file" as const, turn: null, text: f })),
@@ -100,9 +107,11 @@ export function searchSessions(query: string, rows: SessionRow[], digestOf: (key
         if (at < 0) continue;
         const p = places[i]!;
         const spans = shown.get(i) ?? [];
-        const span: [number, number] = p.where === "file" ? [0, p.text.length] : snippetSpan(p.text, at, word.length);
+        const whole = WHOLE.has(p.where);
+        const span: [number, number] = whole ? [0, p.text.length] : snippetSpan(p.text, at, word.length);
         if (!spans.some(([from, to]) => at >= from && at + word.length <= to)) {
-          matches.push({ where: p.where, turn: p.turn, snippet: p.where === "file" ? p.text : snippetAround(p.text, at, word.length) });
+          // A pull request is shown without its address: the number and the branch are what a person reads.
+          matches.push({ where: p.where, turn: p.turn, snippet: p.where === "pr" ? p.text.slice(0, p.text.lastIndexOf(" ")) : whole ? p.text : snippetAround(p.text, at, word.length) });
           shown.set(i, [...spans, span]);
         }
         score += WEIGHT[p.where];

@@ -44,16 +44,16 @@ export function writeClaudeSession(env: TestEnv, id: string, entry: Record<strin
 
 /** Puts one thread, with its newest turn, into stand-ins for the Codex app's two databases. Only the columns the
  *  overview reads exist. Calling it again for the same thread replaces what was there, like the next turn would. */
-export function writeCodexThread(env: TestEnv, id: string, t: { title: string; turn: number; status: "inProgress" | "completed" | "failed" | "interrupted"; unread?: boolean; error?: string }): void {
+export function writeCodexThread(env: TestEnv, id: string, t: { title: string; turn: number; status: "inProgress" | "completed" | "failed" | "interrupted"; unread?: boolean; error?: string; branch?: string }): void {
   const dir = join(env.sessionsHome, ".codex");
   mkdirSync(dir, { recursive: true });
   const now = Date.now();
   const sqlite = (db: string, sql: string) => execFileSync("sqlite3", [join(dir, db), sql], { stdio: "pipe" });
   sqlite(
     "state_5.sqlite",
-    `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, title TEXT, name TEXT, cwd TEXT, source TEXT, archived INTEGER, recency_at_ms INTEGER, updated_at_ms INTEGER, updated_at INTEGER);
+    `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, title TEXT, name TEXT, cwd TEXT, source TEXT, archived INTEGER, recency_at_ms INTEGER, updated_at_ms INTEGER, updated_at INTEGER, git_branch TEXT);
      CREATE TABLE IF NOT EXISTS thread_read_receipts (thread_id TEXT PRIMARY KEY, first_unread_turn TEXT);
-     INSERT OR REPLACE INTO threads VALUES (${sqlText(id)}, ${sqlText(t.title)}, NULL, ${sqlText(env.projectDir)}, 'vscode', 0, ${now}, ${now}, ${Math.floor(now / 1000)});
+     INSERT OR REPLACE INTO threads VALUES (${sqlText(id)}, ${sqlText(t.title)}, NULL, ${sqlText(env.projectDir)}, 'vscode', 0, ${now}, ${now}, ${Math.floor(now / 1000)}, ${t.branch ? sqlText(t.branch) : "NULL"});
      INSERT OR REPLACE INTO thread_read_receipts VALUES (${sqlText(id)}, ${t.unread ? sqlText(`turn-${t.turn}`) : "NULL"});`,
   );
   sqlite(

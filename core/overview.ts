@@ -5,8 +5,9 @@
 // instead of taking the overview down):
 //   Claude  ~/Library/Application Support/Claude/claude-code-sessions/<org>/<user>/local_*.json   desktop index
 //             postTurnSummary (how the last turn ended), lastFocusedAt (seen), spawnedFrom (parent session)
+//             prs, workedBranches, branch (its branch and pull requests; sessionGit.ts)
 //           `claude agents --json`                                                               live busy / waiting / idle
-//   Codex   ~/.codex/state_5.sqlite           threads, thread_read_receipts (seen), thread_spawn_edges (parent)
+//   Codex   ~/.codex/state_5.sqlite           threads (git_branch: its branch), thread_read_receipts (seen), thread_spawn_edges (parent)
 //           ~/.codex/thread_history_1.sqlite  thread_turns (how the last turn ended), thread_items (activity)
 //   others  one module each under core/sources/, listed in `sourceList` below
 //
@@ -27,6 +28,7 @@ import { run } from "./util/run.js";
 import { sqliteJson, sqlQuote } from "./util/sqlite.js";
 import { t as say, type Lang } from "./i18n/index.js";
 import { SESSION_APP_INFO, type SessionApp } from "./sessionApps.js";
+import { codexGit, desktopGit, type SessionGit } from "./sessionGit.js";
 import { antigravitySource } from "./sources/antigravity.js";
 import { claudeCliSource } from "./sources/claudeCli.js";
 import { copilotSource } from "./sources/copilot.js";
@@ -37,7 +39,7 @@ import { opencodeSource } from "./sources/opencode.js";
 import { qwenSource } from "./sources/qwen.js";
 import { workbuddySource } from "./sources/workbuddy.js";
 
-export type { SessionApp };
+export type { SessionApp, SessionGit };
 
 export type SessionState =
   | "needs-you" // stopped on something only a person can settle
@@ -82,6 +84,8 @@ export interface SessionRow extends SessionVerdict {
   open: SessionOpen | null;
   /** The session this one was started from (`app:id`), when its app records that. */
   parent: string | null;
+  /** The branch it worked on and the pull requests tied to it, when its app records either (sessionGit.ts). */
+  git?: SessionGit;
 }
 
 export interface ProjectGroup {
@@ -249,7 +253,7 @@ export function decideAll(rows: PreparedRow[], lang: Lang = "zh"): Array<Omit<Se
     verdicts.set(key, v);
     return v;
   };
-  return rows.map((r) => ({ app: r.app, id: r.id, title: r.title, at: r.at, cwd: r.cwd, open: r.open, parent: r.parent, ...verdictOf(r) }));
+  return rows.map((r) => ({ app: r.app, id: r.id, title: r.title, at: r.at, cwd: r.cwd, open: r.open, parent: r.parent, ...(r.git ? { git: r.git } : {}), ...verdictOf(r) }));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -494,6 +498,7 @@ async function readClaude(home: string, agents: () => Promise<ClaudeAgent[]>, si
       cwd: str(entry.originCwd) || str(entry.cwd),
       open: { kind: "desktop" as const, desktopSessionId: id },
       parent: spawnedFrom ? `claude:${spawnedFrom}` : null,
+      git: desktopGit(entry),
       facts: claudeFacts(entry, agent, { now, watched: watched?.id === id, lang }),
     };
   });
@@ -504,6 +509,7 @@ interface CodexThreadRow {
   title: string | null;
   name: string | null;
   cwd: string | null;
+  branch: string | null;
   at: number | null;
   unread: number;
 }
@@ -517,7 +523,7 @@ async function readCodex(home: string, since: number, includeExec: boolean, now:
   try {
     threads = await sqliteJson<CodexThreadRow>(
       stateDb,
-      `SELECT t.id, t.title, t.name, t.cwd, ${recency} AS at, (r.first_unread_turn IS NOT NULL) AS unread
+      `SELECT t.id, t.title, t.name, t.cwd, t.git_branch AS branch, ${recency} AS at, (r.first_unread_turn IS NOT NULL) AS unread
          FROM threads t LEFT JOIN thread_read_receipts r ON r.thread_id = t.id
         WHERE t.archived = 0 AND ${recency} >= ${Math.floor(since)}${includeExec ? "" : " AND t.source != 'exec'"}`,
     );
@@ -562,6 +568,7 @@ async function readCodex(home: string, since: number, includeExec: boolean, now:
       cwd: str(t.cwd),
       open: { kind: "codex-app" as const, threadId: t.id },
       parent: parent ? `codex:${parent}` : null,
+      git: codexGit(t.branch),
       facts: codexFacts({ turnStatus: turn?.status ?? null, turnOrdinal: turn?.ordinal ?? null, errorJson: turn?.error_json ?? null, unread: Boolean(t.unread), lastActivityAt: Math.max(at, lastItem.get(t.id) ?? 0) }, now),
     };
   });

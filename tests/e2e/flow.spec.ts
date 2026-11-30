@@ -730,3 +730,40 @@ test("管理会话：接上 MCP 的会话能搜到、读到别的会话；回复
   expect(await status({ host: "rebound.example" })).toBe(403);
   expect(await status({ origin: "https://some.site" })).toBe(403);
 });
+
+test("分支和 PR：会话那一行带着它所在的分支和它自己的 PR，Codex 的线程带着分支；按 #编号能搜到背后的会话", async ({ win, env }) => {
+  const pr = (prNumber: number, branch: string, state: string) => ({ prNumber, repo: "acme/app", url: `https://github.com/acme/app/pull/${prNumber}`, branch, state });
+  writeClaudeSession(env, "local_git-1", {
+    title: "保存字体修复",
+    workedBranches: ["fix/text-save-font", "fix/text-save-kerning"],
+    prs: [pr(386, "fix/text-save-font", "MERGED"), pr(390, "fix/text-save-kerning", "OPEN"), pr(381, "docs/fonts", "MERGED"), { ...pr(372, "fix/someone-elses", "MERGED"), onlySeen: true }],
+    lastAssistantUuid: "g1",
+    postTurnSummaryFor: "g1",
+    postTurnSummary: { status_category: "completed", status_detail: "修好了" },
+  });
+  writeCodexThread(env, "th-git-1", { title: "封面图的分支", turn: 1, status: "completed", branch: "codex/cover-art" });
+
+  await win.getByRole("button", { name: /^会话/ }).click();
+  await win.getByRole("radio", { name: "列表" }).click();
+  const row = win.getByRole("listitem").filter({ hasText: "保存字体修复" });
+  // The open pull request leads and names the branch; the merged ones follow, newest first, and the third is folded.
+  await expect(row.getByRole("button", { name: /^分支 fix\/text-save-kerning/ })).toBeVisible({ timeout: 30_000 });
+  await expect(row.getByRole("button", { name: /^acme\/app #390 · fix\/text-save-kerning · 未合并/ })).toBeVisible();
+  await expect(row.getByRole("button", { name: /^acme\/app #386 · fix\/text-save-font · 已合并/ })).toBeVisible();
+  await expect(row.getByRole("button", { name: /#381/ })).toHaveCount(0);
+  await row.getByRole("button", { name: /^还有 1 个 PR/ }).click();
+  await expect(row.getByRole("button", { name: /^acme\/app #381 · docs\/fonts · 已合并/ })).toBeVisible();
+  // One the session only looked at is not its own.
+  await expect(row.getByRole("button", { name: /#372/ })).toHaveCount(0);
+  await expect(win.getByRole("listitem").filter({ hasText: "封面图的分支" }).getByRole("button", { name: /^分支 codex\/cover-art/ })).toBeVisible();
+
+  const search = win.getByRole("textbox", { name: "搜索会话" });
+  await search.fill("#381");
+  await expect(win.getByRole("listitem")).toHaveCount(1);
+  await expect(win.getByRole("listitem")).toContainText("保存字体修复");
+  await expect(win.getByRole("listitem")).toContainText("#381 docs/fonts merged");
+  await search.fill("cover-art");
+  await expect(win.getByRole("listitem")).toHaveCount(1);
+  await expect(win.getByRole("listitem")).toContainText("封面图的分支");
+  await search.press("Escape");
+});

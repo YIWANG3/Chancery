@@ -57,6 +57,26 @@ describe("searchSessions", () => {
     expect(far.matches[1]!.snippet).toContain("结尾");
   });
 
+  it("finds the session behind a branch or a pull request, by name, number or pasted link", () => {
+    const pr = (number: number, branch: string, state: "open" | "merged") => ({ number, url: `https://github.com/acme/app/pull/${number}`, repo: "acme/app", branch, state });
+    const withGit = [
+      { ...row("claude", "release", "发版准备", 300), git: { branch: "chore/release-0.5.29", prs: [pr(353, "chore/release-0.5.29", "open"), pr(381, "test/update-spec-arch", "merged")] } },
+      { ...row("codex", "covers", "合集封面", 200), git: { branch: "codex/cover-art", prs: [] } },
+      row("claude", "talk", "聊到 #381 的那次", 100),
+    ];
+    const find = (q: string) => searchSessions(q, withGit, () => null);
+    expect(find("cover-art")).toMatchObject([{ key: "codex:covers", matches: [{ where: "branch", turn: null, snippet: "codex/cover-art" }] }]);
+    // The title still counts for more than a pull request; the pull request is shown without its address.
+    expect(find("#381").map((h) => [h.key, h.matches[0]!.where, h.matches[0]!.snippet])).toEqual([
+      ["claude:talk", "title", "聊到 #381 的那次"],
+      ["claude:release", "pr", "#381 test/update-spec-arch merged"],
+    ]);
+    expect(find("https://github.com/acme/app/pull/353").map((h) => h.key)).toEqual(["claude:release"]);
+    // A branch that is both the session's and its pull request's is one find, on the branch.
+    expect(find("release-0.5.29")[0]!.matches).toEqual([{ where: "branch", turn: null, snippet: "chore/release-0.5.29" }]);
+    expect(find("update-spec merged")[0]!.matches).toEqual([{ where: "pr", turn: null, snippet: "#381 test/update-spec-arch merged" }]);
+  });
+
   it("finds a session by its title alone when its conversation could not be read", () => {
     expect(searchSessions("heic", rows, () => null).map((h) => h.key)).toEqual(["codex:c"]);
     expect(search("   ")).toEqual([]);

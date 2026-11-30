@@ -19,6 +19,7 @@ export { createChanceryMcpServer, type McpDeps, type TicketToolDeps } from "./mc
 export { type StewardConfirm, type StewardDeps } from "./steward.js";
 export { createSessionIndex, searchSessions, sessionKey, type MatchWhere, type SearchHit, type SearchMatch, type SessionIndex } from "./sessionIndex.js";
 export { type DigestTurn, type SessionDigest } from "./sessionDigest.js";
+export { type PrState, type SessionGit, type SessionPr } from "./sessionGit.js";
 export { SESSION_BUCKET, type SessionBucket } from "./sessionBuckets.js";
 export { draftTicket, triageTicket, type TicketDraft, type TriageResult, type ClerkOptions } from "./clerk.js";
 export { auditPrompt, executePrompt, parseAuditVerdict } from "./prompts.js";

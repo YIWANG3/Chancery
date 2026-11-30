@@ -33,6 +33,13 @@ describe("headOf / tailOf", () => {
     expect(tailOf(['{"type":"assistant","uuid":"cut', ask("a"), say("done", "end_turn"), say("side", "tool_use", { isSidechain: true })].join("\n"))).toMatchObject({ outcome: "completed" });
   });
 
+  it("reads the branch the session is on and the pull requests linked in the tail", () => {
+    const prLink = line({ type: "pr-link", sessionId: "s", prNumber: 42, prUrl: "https://github.com/acme/api/pull/42", prRepository: "acme/api" });
+    const tail = tailOf([ask("a", { gitBranch: "main" }), say("working", "tool_use", { gitBranch: "fix/upload-retry" }), prLink, say("done", "end_turn", { gitBranch: "fix/upload-retry" })].join("\n"));
+    expect(tail).toMatchObject({ outcome: "completed", git: { branch: "fix/upload-retry", prs: [{ number: 42, repo: "acme/api", state: "" }] } });
+    expect(tailOf([ask("a"), say("done", "end_turn")].join("\n")).git).toBeUndefined();
+  });
+
   it("takes the name the session was given, the latest one, over anything else", () => {
     expect(tailOf([line({ type: "agent-name", agentName: "upload-fix" }), line({ type: "custom-title", customTitle: "Upload test" }), line({ type: "custom-title", customTitle: "Flaky upload test" }), ask("a")].join("\n")).title).toBe("Flaky upload test");
     expect(tailOf([line({ type: "agent-name", agentName: "upload-fix" }), ask("a")].join("\n")).title).toBe("upload-fix");

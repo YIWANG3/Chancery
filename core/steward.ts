@@ -42,6 +42,7 @@ export const STEWARD_INSTRUCTIONS = `Chancery 看管着用户在这台机器上�
 怎么用：
 - 「有哪些在等我」「现在什么在跑」：list_sessions，用 group 筛。needs = 等用户处理（等回答、出错、卡住），look = 做完了待看，running = 还在跑，ended = 已结束。
 - 「某件事做到哪了」「哪个会话改过某个文件」「上次是怎么定的」：search_sessions 找到会话，再 read_session 读它最近几轮。搜索按空格分词，每个词都要出现；搜不到就换更短的词或同义词再搜。
+- 「这个会话在哪个分支、开了哪些 PR」：每条会话带 branch 和 pull_requests，是它自己的应用记下来的（Claude 桌面端最全，终端里的 Claude Code 没有 PR 的合并状态，Codex 只有分支，别家没有）。反过来问「这个 PR / 这个分支是哪个会话做的」：search_sessions 搜 #编号、PR 链接或分支名。PR 的状态是那个应用上次看到的，不保证是此刻的。
 - read_session 给的是每一轮用户说的话和这一轮最后的回复，不含中间的工具调用。要更早的轮次用 from_turn 翻。对话正文只读得到 Claude（桌面端和终端）和 Codex 的；别家的会话只有标题、状态和它说的现状，搜索也只搜得到这些。
 - 用户让你回某个会话或开新会话：reply_to_session / start_session，只有 Claude 桌面端和 Codex 的会话可以。这两个会在 Chancery 里弹确认，用户点了才发；被拒绝就如实说，不要重试。正在跑的会话不能回，等它停。
 - open_session 把那个会话在它自己的应用里调到前台，只在用户说要过去看时用。有几家没有直达单条会话的入口，打开的是会话所在的文件夹、终端里的续聊，或者只是那个应用。
@@ -54,6 +55,8 @@ export const STEWARD_INSTRUCTIONS = `Chancery 看管着用户在这台机器上�
 const STATES = ["needs-you", "error", "stuck", "running", "delegated", "review", "unread", "interrupted", "expired", "done"] as const satisfies readonly SessionState[];
 const BUCKETS = ["needs", "look", "running", "ended"] as const satisfies readonly SessionBucket[];
 const MAX_DAYS = 90;
+/** How many of a session's pull requests a list or a search shows; read_session gives all of them. */
+const PRS_LISTED = 5;
 /** The apps whose conversations the session index reads; the rest are known by title and state only. */
 const READABLE: ReadonlySet<SessionApp> = new Set<SessionApp>(["claude", "claude-cli", "codex"]);
 const appName = (app: SessionApp): string => SESSION_APP_INFO[app].name;
@@ -103,6 +106,9 @@ export function registerStewardTools(server: McpServer, deps: StewardDeps): void
     last_active: when(s.at),
     total_turns: deps.index.digest(sessionKey(s))?.turns.length,
     started_by: s.parent ?? undefined,
+    branch: s.git?.branch || undefined,
+    pull_requests: s.git?.prs.length ? s.git.prs.slice(0, PRS_LISTED).map((p) => ({ number: p.number, url: p.url, branch: p.branch || undefined, state: p.state || undefined })) : undefined,
+    more_pull_requests: s.git && s.git.prs.length > PRS_LISTED ? s.git.prs.length - PRS_LISTED : undefined,
   });
 
   async function find(id: string, days?: number): Promise<{ overview: Overview; session: SessionRow } | string> {
@@ -123,7 +129,7 @@ export function registerStewardTools(server: McpServer, deps: StewardDeps): void
     "list_sessions",
     {
       description:
-        "列出用户在各家 agent 应用里的会话（app 字段说是哪一家），等用户处理的排最前。每条有 id、标题、项目、state、group、detail（它自己说的现状或在等什么）、最后活动时间。state：needs-you 等用户回答或批准，error 出错，stuck 卡住，running 运行中，delegated 在等它开的子会话，review 做完待审（有 PR 等），unread 做完还没看，interrupted 被中断，expired 做完很久没人看，done 已完成。",
+        "列出用户在各家 agent 应用里的会话（app 字段说是哪一家），等用户处理的排最前。每条有 id、标题、项目、state、group、detail（它自己说的现状或在等什么）、最后活动时间，以及它所在的分支 branch 和它自己的 PR（pull_requests，带编号、分支、open / merged / closed），应用记了才有。state：needs-you 等用户回答或批准，error 出错，stuck 卡住，running 运行中，delegated 在等它开的子会话，review 做完待审（有 PR 等），unread 做完还没看，interrupted 被中断，expired 做完很久没人看，done 已完成。",
       inputSchema: {
         ...scope,
         group: z.enum(BUCKETS).optional().describe("needs = 等用户处理，look = 做完待看，running = 还在跑，ended = 已结束。不传就是全部"),
@@ -145,7 +151,7 @@ export function registerStewardTools(server: McpServer, deps: StewardDeps): void
     "search_sessions",
     {
       description:
-        "按内容找会话：标题、现状、用户说过的每句话、每轮最后的回复、它改过的文件路径。query 按空格分词，每个词都要出现，不分大小写；中文短语算一个词。结果按相关度排，每条带命中的位置（where、第几轮）和上下文片段。命中后用 read_session 读那几轮。",
+        "按内容找会话：标题、现状、分支名、PR（#编号或链接）、用户说过的每句话、每轮最后的回复、它改过的文件路径。「这个 PR / 这个分支是哪个会话做的」就搜 #编号或分支名。query 按空格分词，每个词都要出现，不分大小写；中文短语算一个词。结果按相关度排，每条带命中的位置（where、第几轮）和上下文片段。命中后用 read_session 读那几轮。",
       inputSchema: { query: z.string().min(1), ...scope, limit: z.number().int().min(1).max(50).default(15) },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -167,7 +173,7 @@ export function registerStewardTools(server: McpServer, deps: StewardDeps): void
     "read_session",
     {
       description:
-        "读一个会话：它的状态，加上按轮次排的对话摘录（每轮是用户说的话和这一轮最后的回复，不含中间的工具调用），以及它改过的文件和提到的 PR。默认给最近 5 轮；from_turn 指定从第几轮开始（从 1 数）。很长的消息会被截断，结尾带「…」。",
+        "读一个会话：它的状态，加上按轮次排的对话摘录（每轮是用户说的话和这一轮最后的回复，不含中间的工具调用），以及它改过的文件、它所在的分支、它自己的 PR（pull_requests）和对话里只是提到过的 PR（mentioned_pull_requests，不一定是它做的）。默认给最近 5 轮；from_turn 指定从第几轮开始（从 1 数）。很长的消息会被截断，结尾带「…」。",
       inputSchema: { id: z.string().describe("list_sessions / search_sessions 给的 id"), from_turn: z.number().int().min(1).optional(), turns: z.number().int().min(1).max(30).default(5) },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -179,6 +185,10 @@ export function registerStewardTools(server: McpServer, deps: StewardDeps): void
       const digest = deps.index.digest(sessionKey(session));
       const total = digest?.turns.length ?? 0;
       const from = Math.min(Math.max(1, from_turn ?? total - turns + 1), Math.max(1, total));
+      // The session's own pull requests are the ones its app tied to it; an address that only came up in the
+      // conversation may be anybody's.
+      const own = session.git?.prs ?? [];
+      const mentioned = (digest?.prs ?? []).filter((url) => !own.some((p) => p.url === url));
       return text({
         ...summary(overview, session),
         cwd: session.cwd,
@@ -186,7 +196,9 @@ export function registerStewardTools(server: McpServer, deps: StewardDeps): void
         note: digest ? undefined : READABLE.has(session.app) ? "读不到这个会话的正文（它的记录文件已经不在了），只有上面的状态。" : `${appName(session.app)} 的会话正文读不了，只有上面的状态。`,
         turns: (digest?.turns ?? []).slice(from - 1, from - 1 + turns).map((t, i) => ({ turn: from + i, at: when(t.at) ?? undefined, user: t.prompt, reply: t.reply || "（这一轮还没有回复）" })),
         files_changed: digest?.files.length ? digest.files.slice(-40) : undefined,
-        pull_requests: digest?.prs.length ? digest.prs : undefined,
+        pull_requests: own.length ? own.map((p) => ({ number: p.number, url: p.url, branch: p.branch || undefined, state: p.state || undefined })) : undefined,
+        more_pull_requests: undefined,
+        mentioned_pull_requests: mentioned.length ? mentioned : undefined,
       });
     },
   );
