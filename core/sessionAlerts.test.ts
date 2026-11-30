@@ -62,6 +62,12 @@ describe("createAlertTracker", () => {
     expect(t.feed(overview([row({ state: "needs-you", turn: "u2" })]))).toHaveLength(1);
   });
 
+  it("does not announce a turn again when it goes from up for review to finished, but does announce the next turn", () => {
+    const t = started();
+    expect(t.feed(overview([row({ state: "review", turn: "u1" })])).map((a) => a.kind)).toEqual(["review"]);
+    expect(t.feed(overview([row({ state: "done", turn: "u1" })]))).toEqual([]);
+    expect(t.feed(overview([row({ state: "done", turn: "u2" })])).map((a) => a.kind)).toEqual(["finished"]);
+  });
   it("waits for the summary: a finished turn is announced when it settles, not while it has no turn", () => {
     const t = started();
     expect(t.feed(overview([row({ state: "done", turn: "" })]))).toEqual([]);

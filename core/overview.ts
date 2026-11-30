@@ -28,7 +28,7 @@ import { run } from "./util/run.js";
 import { sqliteJson, sqlQuote } from "./util/sqlite.js";
 import { t as say, type Lang } from "./i18n/index.js";
 import { SESSION_APP_INFO, type SessionApp } from "./sessionApps.js";
-import { codexGit, desktopGit, type SessionGit } from "./sessionGit.js";
+import { codexGit, desktopGit, type PrState, type SessionGit, type SessionPr } from "./sessionGit.js";
 import { antigravitySource } from "./sources/antigravity.js";
 import { claudeCliSource } from "./sources/claudeCli.js";
 import { copilotSource } from "./sources/copilot.js";
@@ -286,6 +286,17 @@ function waitingOn(waitingFor: string, lang: Lang): string {
   return say(lang, "overview.waitingFor.other", { what: waitingFor });
 }
 
+/** "PR #338、#337 已合并": what became of a session's pull requests once none is open, merged ones first. */
+function settledPrsDetail(prs: SessionPr[], lang: Lang): string {
+  const list = (state: PrState): string => {
+    const numbers = prs.filter((p) => p.state === state).map((p) => `#${p.number}`);
+    return numbers.slice(0, 3).join(lang === "zh" ? "、" : ", ") + (numbers.length > 3 ? "…" : "");
+  };
+  const merged = list("merged");
+  const closed = list("closed");
+  return [merged && say(lang, "overview.prsMerged", { list: merged }), closed && say(lang, "overview.prsClosed", { list: closed })].filter(Boolean).join(lang === "zh" ? "；" : "; ");
+}
+
 export function claudeFacts(entry: Record<string, unknown>, agent: Pick<ClaudeAgent, "status" | "waitingFor"> | undefined, ctx: ClaudeClassifyContext = {}): SessionFacts {
   const now = ctx.now ?? Date.now();
   const lang = ctx.lang ?? "zh";
@@ -321,7 +332,20 @@ export function claudeFacts(entry: Record<string, unknown>, agent: Pick<ClaudeAg
   const status = str(summary.status_detail);
   const settled = { ...facts, basis: `postTurnSummary.${category || "?"}`, turn: str(entry.lastAssistantUuid), outcomeDetail: status };
   if (category === "blocked" || needs) return { ...settled, outcome: "asked", outcomeDetail: needs || status };
-  if (category === "review_ready") return { ...settled, outcome: "review" };
+  if (category === "review_ready") {
+    // The summary is written once, when the turn ends ("PR opened, CI running"), and stays until the next turn. The
+    // pull requests' states are kept current by the app, so once every one of them is merged or closed there is
+    // nothing left to look at: the session is done, opened since or not, and the line says what became of them.
+    const prs = desktopGit(entry)?.prs ?? [];
+    if (prs.length && prs.every((p) => p.state === "merged" || p.state === "closed")) {
+      return { ...settled, outcome: "completed", seen: true, outcomeDetail: settledPrsDetail(prs, lang), basis: `${settled.basis} + pull requests ${prs.some((p) => p.state === "merged") ? "merged" : "closed"}` };
+    }
+    // With no pull request the thing to look at is the session itself, so bringing it up in Claude Desktop after
+    // the turn ended settles it. This asks for a focus stamp, unlike `seen`: an entry that was never stamped
+    // (a side session nobody opened) has not been looked at.
+    if (!prs.length && (ctx.watched || (focused > 0 && focused >= activity))) return { ...settled, outcome: "completed", basis: `${settled.basis} + opened since` };
+    return { ...settled, outcome: "review" };
+  }
   return { ...settled, outcome: "completed" };
 }
 

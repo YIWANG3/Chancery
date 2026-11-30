@@ -82,8 +82,12 @@ export function createAlertTracker(): AlertTracker {
         if (!kind) continue;
         const key = `${s.app}:${s.id}`;
         const mark = `${kind}:${s.turn}`;
-        if (announced.get(key) === mark) continue;
+        const before = announced.get(key);
+        if (before === mark) continue;
         announced.set(key, mark);
+        // A turn announced as up for review that later reads as finished (its pull requests were merged) is the
+        // same turn: the session did nothing new.
+        if (kind === "finished" && before === `review:${s.turn}`) continue;
         if (!baselined.has(s.app)) continue;
         // "Stuck" is by definition about something that stopped moving a while ago.
         if (kind !== "stuck" && overview.readAt - s.at > ALERT_FRESH_MS) continue;

@@ -109,6 +109,47 @@ describe("classifyClaude", () => {
   it("is up for review when the summary says so", () => {
     expect(classifyClaude({ ...reply, postTurnSummary: { status_category: "review_ready", status_detail: "PR #201 已开" } }, "idle")).toMatchObject({ state: "review", detail: "PR #201 已开" });
   });
+  describe("a review summary once the session's pull requests are settled", () => {
+    const now = 1_000_000_000_000;
+    const pr = (prNumber: number, state: string) => ({ prNumber, url: `https://github.com/o/r/pull/${prNumber}`, repo: "o/r", branch: `b${prNumber}`, state });
+    const review = { ...reply, postTurnSummary: { status_category: "review_ready", status_detail: "PR #201 opened; CI running" } };
+    it("is done when every one is merged or closed, and says what became of them instead of the stale line", () => {
+      expect(classifyClaude({ ...review, prs: [pr(201, "MERGED")] }, "idle")).toEqual({ state: "done", detail: "PR #201 已合并", basis: "postTurnSummary.review_ready + pull requests merged", turn: "u1" });
+      expect(classifyClaude({ ...review, prs: [pr(201, "CLOSED")] }, "idle", { lang: "en" })).toMatchObject({ state: "done", detail: "PR #201 closed", basis: "postTurnSummary.review_ready + pull requests closed" });
+      expect(classifyClaude({ ...review, prs: [pr(1, "MERGED"), pr(2, "CLOSED"), pr(3, "MERGED"), pr(4, "MERGED"), pr(5, "MERGED")] }, "idle").detail).toBe("PR #5、#4、#3… 已合并；PR #2 已关闭");
+      expect(classifyClaude({ ...review, prNumber: 7, prUrl: "https://github.com/o/r/pull/7", prState: "MERGED" }, "idle")).toMatchObject({ state: "done", detail: "PR #7 已合并" });
+    });
+    it("is done whether or not the session was opened since: there is nothing left to look at", () => {
+      expect(classifyClaude({ ...review, prs: [pr(201, "MERGED")], lastFocusedAt: now - 60_000, lastActivityAt: now - 1_000 }, "idle", { now }).state).toBe("done");
+    });
+    it("stays up for review while one is open, its state is unknown, or it has none", () => {
+      expect(classifyClaude({ ...review, prs: [pr(200, "MERGED"), pr(201, "OPEN")] }, "idle")).toMatchObject({ state: "review", detail: "PR #201 opened; CI running" });
+      expect(classifyClaude({ ...review, prs: [pr(201, "")] }, "idle").state).toBe("review");
+      expect(classifyClaude({ ...review, prs: [] }, "idle").state).toBe("review");
+    });
+    it("does not count a pull request the session only looked at", () => {
+      expect(classifyClaude({ ...review, prs: [{ ...pr(9, "MERGED"), onlySeen: true }] }, "idle").state).toBe("review");
+    });
+    it("leaves a blocked summary alone", () => {
+      expect(classifyClaude({ ...reply, prs: [pr(201, "MERGED")], postTurnSummary: { status_category: "blocked", needs_action: "选一个" } }, "idle").state).toBe("needs-you");
+    });
+  });
+  describe("a review summary on a session with no pull request", () => {
+    const now = 1_000_000_000_000;
+    const review = { ...reply, postTurnSummary: { status_category: "review_ready", status_detail: "改好了，等你看一眼" } };
+    it("is done once the session was brought up after the turn ended, or while it is the one being watched", () => {
+      expect(classifyClaude({ ...review, lastFocusedAt: now - 500, lastActivityAt: now - 1_000 }, "idle", { now })).toEqual({ state: "done", detail: "改好了，等你看一眼", basis: "postTurnSummary.review_ready + opened since", turn: "u1" });
+      expect(classifyClaude({ ...review, lastFocusedAt: now - 60_000, lastActivityAt: now - 1_000 }, "idle", { now, watched: true }).state).toBe("done");
+    });
+    it("stays up for review until then, and when the index never stamped the session focused", () => {
+      expect(classifyClaude({ ...review, lastFocusedAt: now - 60_000, lastActivityAt: now - 1_000 }, "idle", { now }).state).toBe("review");
+      expect(classifyClaude({ ...review, lastActivityAt: now - 1_000 }, "idle", { now }).state).toBe("review");
+    });
+    it("does not settle a session whose pull request is still open by opening it", () => {
+      const open = { prNumber: 201, url: "https://github.com/o/r/pull/201", repo: "o/r", branch: "b", state: "OPEN" };
+      expect(classifyClaude({ ...review, prs: [open], lastFocusedAt: now - 500, lastActivityAt: now - 1_000 }, "idle", { now }).state).toBe("review");
+    });
+  });
   it("is done with the summary's line when completed", () => {
     expect(classifyClaude({ ...reply, postTurnSummary: { status_category: "completed", status_detail: "测试全过" } }, undefined)).toMatchObject({ state: "done", detail: "测试全过" });
   });

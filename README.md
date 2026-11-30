@@ -17,6 +17,7 @@ app 的第一页是「会话」：把 Claude 桌面端和 Codex 应用里的会�
 - Claude 的状态来自桌面端会话索引里的 `postTurnSummary`（带「要你做什么」的一句话）和 `claude agents --json`；新版 CLI 报 `status: waiting` 加 `waitingFor`（权限、输入、沙箱请求、worker 请求、对话框）时算等我，并说明在等什么。
 - 「等子会话」：一个会话起了别的会话去做事（桌面端的侧会话，索引里记在 `spawnedFrom`；Codex 子 agent 的线程，记在 `thread_spawn_edges`），自己这轮结束后停着等它们汇报。只要有子会话还在跑、卡住、在等人或自己也在等子会话，父会话就显示等子会话而不是它停下时说的那句话，归入运行中；子会话都停了（完成或出错）再按它自己的总结判。子会话照常各自一行。
 - Claude 的「完成未读」：索引里的 `lastFocusedAt` 是这条会话上次在桌面端里被调到前面的时间，一轮在这之后跑完（总结是 completed）就算没看过，归入待看；在 Claude 里打开它就清掉；一天没打开降为「超时结束」。Claude 桌面端在前台时，它最后调出的那条会话算正在看着，不算未读。
+- Claude 的「待审」：总结是 `review_ready`（多半是「PR 开了，等 CI」）。这句总结只在一轮结束时写一次，下一轮开始才清掉，所以不拿它当现状：会话自己的 PR（索引里的 `prs`，状态由桌面端更新）全部合并或关闭后算「已完成」，现状那一行改成「PR #n 已合并」；还有开着的 PR 仍是待审，打开会话也不变。没有 PR 的待审，要看的就是会话本身：这一轮结束后在 Claude 里打开过它（`lastFocusedAt` 不早于 `lastActivityAt`，或它正是前台那条）就算已完成；索引里从没有过 `lastFocusedAt` 的不算打开过。PR 的状态是桌面端上次看到的，本应用不去问 GitHub。同一轮从待审变成已完成不再提醒一次。
 - Codex 的状态来自 `~/.codex/state_5.sqlite` 和 `thread_history_1.sqlite`。它没有「在等你回答」的标记，最多判到「完成未读」；完成后一天没在 Codex 里打开过的降为「超时结束」，归入已结束，不再占着待看。
 - 界面、提醒、菜单栏菜单和命令行输出有中文和英文两种，设置页「外观 → 语言」里切，默认跟随 macOS 的语言（中英文之外按英文），切换立即生效、不用重启。字典在 `core/i18n/`（`zh.ts` 是 key 的来源，`en.ts` 由类型保证覆盖每一个 key）；渲染层用 `useT()`，主进程和命令行用 `t(lang, key)`。给 Agent 看的 prompt、MCP 工具说明和守护进程写进工单流水的话还是中文，不在这套字典里。
 - 每个会话带着它所在的分支和它自己的 PR，显示在标题行末尾：分支点一下复制，PR（`#编号`，还开着的是绿色）点一下在浏览器里打开，多于两个时折成 `+N`。这些是各家自己记下来的，不问 git 也不问 GitHub：Claude 桌面端的会话索引最全（`prs`、`workedBranches`、`branch`），终端里的 Claude Code 读记录文件尾部的 `gitBranch` 和 `pr-link`（没有合并状态），Codex 只有 `threads.git_branch`，别家没有。PR 的状态是那个应用上次看到的，这里不刷新。代码在 `core/sessionGit.ts`。

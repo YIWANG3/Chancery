@@ -408,6 +408,8 @@ export const zh = {
   "overview.waitingFor.permission": "等你批一个权限",
   "overview.waitingFor.input": "等你输入",
   "overview.waitingFor.sandbox": "等你批一个沙箱请求",
+  "overview.prsMerged": "PR {list} 已合并",
+  "overview.prsClosed": "PR {list} 已关闭",
   "overview.waitingFor.worker": "等你批一个 worker 请求",
   "overview.waitingFor.dialog": "有个对话框开着等你",
   "overview.waitingFor.other": "等你：{what}",

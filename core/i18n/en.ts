@@ -410,6 +410,8 @@ export const en: Record<keyof typeof zh, Msg> = {
   "overview.waitingFor.permission": "Waiting for you to answer a permission prompt",
   "overview.waitingFor.input": "Waiting for your input",
   "overview.waitingFor.sandbox": "Waiting for you to answer a sandbox request",
+  "overview.prsMerged": "PR {list} merged",
+  "overview.prsClosed": "PR {list} closed",
   "overview.waitingFor.worker": "Waiting for you to answer a worker request",
   "overview.waitingFor.dialog": "A dialog is open, waiting for you",
   "overview.waitingFor.other": "Waiting on you: {what}",
